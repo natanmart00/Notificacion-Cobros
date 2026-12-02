@@ -206,8 +206,8 @@ class ServicioMensaje:
                         nombre_usuario,
                         #nombre del servicio
                         nombre_srv,
-                        #mes
-                        cargo["mes"],
+                        #mes como texto para que looker no lo trate como fecha
+                        str(cargo["mes"]).strip(),
                         #monto pendiente redondeado
                         round(monto_pendiente, 2)
                     ])
