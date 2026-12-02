@@ -60,6 +60,9 @@ class ServicioFacturacion:
         # resolucion: indexa servicios por clave en texto y valida activo flexiblemente
         servicios_por_id = {str(k).strip(): v for k, v in servicios.items()}
 
+        # evita duplicar cargos aunque el control de meses quede desfasado
+        cargos_existentes = self.movimientos_repo.obtener_cargos_existentes()
+
         # lista para acumular los cargos a insertar
         filas = []
         # por cada mes pendiente ej: "2024-05", "2024-06"
@@ -79,9 +82,15 @@ class ServicioFacturacion:
                 if not es_activo:
                     continue
 
+                sub_id = str(sub.get("suscripcion_id", "")).strip()
+                if (mes, sub_id) in cargos_existentes:
+                    continue
+
+                # la fecha viaja como objeto "date" para guardarse como fecha real
+                # y "mes" como texto "AAAA-MM" para que sheets no lo convierta
                 filas.append([
                     "",
-                    date.today().isoformat(),
+                    date.today(),
                     mes,
                     sub.get("suscripcion_id"),
                     "CARGO",
@@ -89,16 +98,17 @@ class ServicioFacturacion:
                     "SCRIPT",
                 ])
 
-        # si se generaron cargos
+        # negocio: el avance del control debe reflejar los meses ya revisados
+        # framework: si todos los cargos ya existian no hay filas que insertar
+        # codigo: el control no avanzaba y cada corrida repetia los mismos meses
+        # resolucion: inserta si hay filas y siempre avanza el ultimo mes facturado
         if filas:
             self.movimientos_repo.insertar_cargos(filas)
-            self.control_repo.actualizar_valor(
-                "ultimo_mes_facturado", meses_pendientes[-1]
-            )
-            self.control_repo.actualizar_valor("mes_actual", mes_actual)
             print(f"✅ Cargos generados exitosamente hasta el mes: {meses_pendientes[-1]}")
         else:
             print("ℹ️ No se generaron nuevos cargos en esta ejecución.")
+        self.control_repo.actualizar_valor("ultimo_mes_facturado", meses_pendientes[-1])
+        self.control_repo.actualizar_valor("mes_actual", mes_actual)
 
         return filas
     

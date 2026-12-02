@@ -101,18 +101,90 @@ function alEnviarFormulario(e) {
     }
   }
 
-  // inserta fila de pago en la hoja movimientos
-  if (subId !== "") {
-    hojaMovimientos.appendRow([
-      "",
-      Utilities.formatDate(fecha, "GMT-6", "dd/MM/yyyy"),
-      "",
-      subId,
-      "PAGO",
-      monto,
-      "FORMULARIO"
-    ]);
+  if (subId === "") {
+    return;
   }
+
+  // negocio: el pago debe quedar registrado con id, formato y colores de la tabla
+  // framework: "appendRow" escribe debajo de la tabla sin extenderla y dos envios
+  // simultaneos del formulario pueden leer el mismo ultimo id
+  // codigo: los pagos quedaban fuera de "Tabla_Movimientos", sin id ni formato
+  // resolucion: bloquea el script mientras calcula el id e inserta la fila dentro
+  // de la tabla usando el servicio avanzado de sheets
+  const bloqueo = LockService.getScriptLock();
+  bloqueo.waitLock(30000);
+  try {
+    agregar_fila_tabla(ss, hojaMovimientos, [
+      { userEnteredValue: { numberValue: obtener_siguiente_id(hojaMovimientos) } },
+      celda_fecha(fecha, ss.getSpreadsheetTimeZone()),
+      {},
+      { userEnteredValue: { numberValue: Number(subId) } },
+      { userEnteredValue: { stringValue: "PAGO" } },
+      { userEnteredValue: { numberValue: parseFloat(String(monto).replace(/[$,]/g, "")) } },
+      { userEnteredValue: { stringValue: "FORMULARIO" } }
+    ]);
+  } finally {
+    bloqueo.releaseLock();
+  }
+}
+
+/** inserta una fila al final de la primera tabla de la hoja indicada */
+function agregar_fila_tabla(ss, hoja, celdas) {
+  // negocio: las filas nuevas deben quedar dentro de la tabla para heredar su formato
+  // framework: "SpreadsheetApp" no conoce las tablas; se requiere el servicio
+  // avanzado "Sheets" (editor > servicios > google sheets api)
+  // codigo: la api omite "sheetId" cuando vale 0 y sin el la escritura cae en otra hoja
+  // resolucion: inserta la fila al final de la tabla, escribe los valores y amplia
+  // el rango de la tabla en una sola peticion, siempre con "sheetId" explicito
+  const id_hoja = hoja.getSheetId();
+  const metadatos = Sheets.Spreadsheets.get(ss.getId(), {
+    fields: "sheets(properties(sheetId),tables(tableId,range))"
+  });
+  const hoja_meta = metadatos.sheets.find(h => (h.properties.sheetId || 0) === id_hoja);
+  if (!hoja_meta || !hoja_meta.tables || !hoja_meta.tables.length) {
+    throw new Error("La hoja " + hoja.getName() + " no tiene una tabla definida");
+  }
+  const tabla = hoja_meta.tables[0];
+  const rango = Object.assign({}, tabla.range, { sheetId: id_hoja });
+  const fila_inicio = rango.endRowIndex;
+
+  Sheets.Spreadsheets.batchUpdate({
+    requests: [
+      { insertDimension: {
+        range: { sheetId: id_hoja, dimension: "ROWS", startIndex: fila_inicio, endIndex: fila_inicio + 1 },
+        inheritFromBefore: fila_inicio - (rango.startRowIndex || 0) > 1
+      } },
+      { updateCells: {
+        rows: [{ values: celdas }],
+        fields: "userEnteredValue,userEnteredFormat.numberFormat",
+        start: { sheetId: id_hoja, rowIndex: fila_inicio, columnIndex: rango.startColumnIndex || 0 }
+      } },
+      { updateTable: {
+        table: { tableId: tabla.tableId, range: Object.assign({}, rango, { endRowIndex: fila_inicio + 1 }) },
+        fields: "range"
+      } }
+    ]
+  }, ss.getId());
+}
+
+/** devuelve el siguiente "movimiento_id" correlativo */
+function obtener_siguiente_id(hoja) {
+  const ids = hoja.getRange("A2:A").getValues()
+    .map(fila => fila[0])
+    .filter(valor => typeof valor === "number");
+  return ids.length ? Math.max.apply(null, ids) + 1 : 1;
+}
+
+/** convierte una fecha en celda de tipo fecha con formato "dd/MM/yyyy" */
+function celda_fecha(fecha, zona_horaria) {
+  // sheets guarda las fechas como dias transcurridos desde el 30/12/1899; se usa la
+  // zona horaria de la hoja para que un pago de noche no quede con el dia siguiente
+  const partes = Utilities.formatDate(fecha, zona_horaria, "yyyy-MM-dd").split("-").map(Number);
+  const dias = (Date.UTC(partes[0], partes[1] - 1, partes[2]) - Date.UTC(1899, 11, 30)) / 86400000;
+  return {
+    userEnteredValue: { numberValue: dias },
+    userEnteredFormat: { numberFormat: { type: "DATE", pattern: "dd/MM/yyyy" } }
+  };
 }
 
 /** agrega menu en la hoja de calculo */

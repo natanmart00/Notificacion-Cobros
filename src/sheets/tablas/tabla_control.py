@@ -8,7 +8,8 @@ class ControlRepositorio:
 
     #se conecta a la hoja llamada control de google_sheets
     def __init__(self):
-        self.ws = ClienteGoogleSheets().obtener_hoja("control")
+        self.cliente = ClienteGoogleSheets()
+        self.ws = self.cliente.obtener_hoja("control")
 
     #retorna todos los registros de la hoja como lista de diccionarios
     #metodo privado
@@ -52,11 +53,17 @@ class ControlRepositorio:
         # negocio: sincroniza el estado de ejecucion para no duplicar ni perder cobros
         # framework: gspread indexa filas iniciando en 1 donde la fila 1 es encabezado
         # codigo: si la clave no existia retornaba "false" y no persistia el avance
-        # resolucion: busca fila con limpieza de espacios o agrega fila si no existe
+        # resolucion: busca fila con limpieza de espacios o agrega fila si no existe;
+        # escribe en modo "RAW" para que "2026-12" no se convierta en fecha y se
+        # agrega dentro de la tabla para conservar su formato
         registros = self.ws.get_all_records()
         for i, reg in enumerate(registros):
             if str(reg.get("clave", "")).strip() == clave:
-                self.ws.update_cell(i + 2, 2, nuevo_valor) 
+                self.ws.update(
+                    values=[[nuevo_valor]],
+                    range_name=f"B{i + 2}",
+                    value_input_option="RAW",
+                )
                 return True
-        self.ws.append_row([clave, nuevo_valor, ""])
+        self.cliente.agregar_filas_tabla("control", [[clave, nuevo_valor, ""]])
         return True
