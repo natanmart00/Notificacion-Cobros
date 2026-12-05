@@ -131,13 +131,15 @@ function alEnviarFormulario(e) {
 /** inserta una fila al final de la primera tabla de la hoja indicada */
 function agregar_fila_tabla(ss, hoja, celdas) {
   // negocio: las filas nuevas deben quedar dentro de la tabla para heredar su formato
-  // framework: "SpreadsheetApp" no conoce las tablas; se requiere el servicio
-  // avanzado "Sheets" (editor > servicios > google sheets api)
-  // codigo: la api omite "sheetId" cuando vale 0 y sin el la escritura cae en otra hoja
-  // resolucion: inserta la fila al final de la tabla, escribe los valores y amplia
-  // el rango de la tabla en una sola peticion, siempre con "sheetId" explicito
+  // framework: "SpreadsheetApp" no conoce las tablas y el servicio avanzado "Sheets"
+  // solo existe si se activa a mano en el editor
+  // codigo: sin activarlo el disparador fallaba con "Sheets is not defined" y el pago
+  // se perdia; ademas la api omite "sheetId" cuando vale 0
+  // resolucion: llama a la api rest de sheets con el token del propio script (no
+  // requiere activar servicios) e inserta la fila, escribe valores y amplia el rango
+  // de la tabla en una sola peticion, siempre con "sheetId" explicito
   const id_hoja = hoja.getSheetId();
-  const metadatos = Sheets.Spreadsheets.get(ss.getId(), {
+  const metadatos = llamar_api_sheets(ss.getId(), "get", {
     fields: "sheets(properties(sheetId),tables(tableId,range))"
   });
   const hoja_meta = metadatos.sheets.find(h => (h.properties.sheetId || 0) === id_hoja);
@@ -148,7 +150,7 @@ function agregar_fila_tabla(ss, hoja, celdas) {
   const rango = Object.assign({}, tabla.range, { sheetId: id_hoja });
   const fila_inicio = rango.endRowIndex;
 
-  Sheets.Spreadsheets.batchUpdate({
+  llamar_api_sheets(ss.getId(), "batchUpdate", {
     requests: [
       { insertDimension: {
         range: { sheetId: id_hoja, dimension: "ROWS", startIndex: fila_inicio, endIndex: fila_inicio + 1 },
@@ -164,7 +166,32 @@ function agregar_fila_tabla(ss, hoja, celdas) {
         fields: "range"
       } }
     ]
-  }, ss.getId());
+  });
+}
+
+/** ejecuta "get" o "batchUpdate" contra la api rest de google sheets */
+function llamar_api_sheets(id_libro, operacion, datos) {
+  // negocio: el registro del pago debe fallar de forma visible si la api lo rechaza
+  // framework: "UrlFetchApp" no lanza error ante respuestas 4xx/5xx por si solo
+  // codigo: sin revisar el codigo de respuesta el pago podia perderse en silencio
+  // resolucion: envia el token del script, revisa el estado y lanza el detalle
+  const base = "https://sheets.googleapis.com/v4/spreadsheets/" + id_libro;
+  const opciones = {
+    headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true
+  };
+  let url = base + "?fields=" + encodeURIComponent(datos.fields || "");
+  if (operacion === "batchUpdate") {
+    url = base + ":batchUpdate";
+    opciones.method = "post";
+    opciones.contentType = "application/json";
+    opciones.payload = JSON.stringify(datos);
+  }
+  const respuesta = UrlFetchApp.fetch(url, opciones);
+  if (respuesta.getResponseCode() !== 200) {
+    throw new Error("Error api sheets " + respuesta.getResponseCode() + ": " + respuesta.getContentText());
+  }
+  return JSON.parse(respuesta.getContentText());
 }
 
 /** devuelve el siguiente "movimiento_id" correlativo */
